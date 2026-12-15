@@ -43,6 +43,18 @@ public class Order {
     @Column(name = "hold_expires_at")
     private LocalDateTime holdExpiresAt;
 
+    @Column(name = "item_name")
+    private String itemName;
+
+    @Column(name = "item_image", length = 1000)
+    private String itemImage;
+
+    @Column(name = "item_rarity")
+    private String itemRarity;
+
+    @Column(name = "item_weapon")
+    private String itemWeapon;
+
     @CreationTimestamp
     @Column(name = "created_at")
     private LocalDateTime createdAt;

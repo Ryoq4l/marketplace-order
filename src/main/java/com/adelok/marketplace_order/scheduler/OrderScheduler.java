@@ -31,7 +31,7 @@ public class OrderScheduler {
         for (Order order : expiredOrders) {
             try {
                 DepositRequest request = new DepositRequest(order.getPrice(), order.getId(), "Trade protection expired");
-                walletClient.deposit(request, order.getSellerId());
+                walletClient.deposit(request);
 
                 order.setStatus(OrderStatus.COMPLETED);
                 orderRepository.save(order);

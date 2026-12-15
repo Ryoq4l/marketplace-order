@@ -18,6 +18,10 @@ public class FeignConfig {
                 if (authHeader != null && !authHeader.isEmpty()) {
                     requestTemplate.header("Authorization", authHeader);
                 }
+                String cookie = attributes.getRequest().getHeader("Cookie");
+                if (cookie != null && !cookie.isEmpty()) {
+                    requestTemplate.header("Cookie", cookie);
+                }
             }
         };
     }

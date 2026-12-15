@@ -14,4 +14,5 @@ import java.util.UUID;
 public interface OrderRepository extends JpaRepository <Order, UUID>{
     Optional<Order> findByListingId(UUID id);
     List<Order> findAllByStatusAndHoldExpiresAtBefore(OrderStatus status, LocalDateTime holdExpiresAt);
+    List<Order> findTop50ByBuyerIdOrSellerIdOrderByCreatedAtDesc(UUID buyerId, UUID sellerId);
 }
