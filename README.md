@@ -1,92 +1,49 @@
 # marketplace-order
 
-Сервис заказов для маркетплейса скинов CS. Оформляет покупки лотов, продажу предметов системе и пакетные покупки, оркестрируя взаимодействие с `marketplace-catalog` и `marketplace-wallet` через Feign.
+Сервис заказов маркетплейса скинов CS. Оформляет покупки лотов, продажу предметов системе, пакетные покупки и хранит историю сделок, оркестрируя вызовы `marketplace-catalog` и `marketplace-wallet` через Feign.
 
-## Назначение
-
-- Покупка лота с маркетплейса (`buy`).
-- Продажа предмета системе (`sell`).
-- Пакетная покупка (`buy-multiple`).
-- Фиксация каждой сделки в таблице `orders`.
-
-## Стек
-
-- Java 21, Spring Boot 4.1.1, Spring Cloud 2025.1.3
-- Spring Data JPA / Hibernate, MySQL 8.4
-- Spring Security + JJWT 0.12.5
-- OpenFeign (клиенты к catalog и wallet), Eureka Client
-- `com.adelok:marketplace-common:1.0.1`
-- Kafka — **отсутствует**
-
-## Эндпоинты (`OrderController`, базовый путь `/orders`)
+## Эндпоинты (`OrderController`, `/orders`)
 
 | Метод | Путь | Описание |
 |---|---|---|
-| POST | `/orders/buy` | Покупка лота (проверка buyerId из токена) |
+| POST | `/orders/buy` | Покупка лота (сверка `buyerId` с JWT) |
 | POST | `/orders/sell` | Продажа предмета системе |
-| POST | `/orders/buy-multiple` | Пакетная покупка (список UUID лотов) |
+| POST | `/orders/buy-multiple` | Пакетная покупка по списку UUID лотов |
+| GET | `/orders/history` | История сделок пользователя (до 50, новые сверху) |
 
-Все эндпоинты требуют `Authorization: Bearer <JWT>`. Через Gateway доступны как `/api/v1/orders/**` (`StripPrefix=2`).
-
-Чтения заказов (GET) нет — только три POST.
+Все эндпоинты требуют JWT. Через Gateway доступны как `/api/v1/orders/**` (`StripPrefix=2`).
 
 ## Бизнес-логика (`OrderService`)
 
-### `buy(CreateOrderRequest)`
-1. `catalogClient.getListing(listingId)` — получить лот.
-2. Если статус ≠ `AVAILABLE` → 409.
-3. Создать `Order` со статусом `COMPLETED` (seller = системный `mock-seller-id`).
-4. `catalogClient.markAsSold(...)` — пометить лот проданным.
-5. `walletClient.withdraw(...)` — списать деньги у покупателя.
+### `buy`
+1. Получить лот из каталога, проверить статус `AVAILABLE`.
+2. Создать заказ `COMPLETED` со снимком предмета (`itemName`, `itemImage`, `itemRarity`, `skinId`, `listingId`).
+3. Зарезервировать и пометить лот проданным.
+4. Списать деньги через `walletClient.withdraw` (ошибка логируется).
 
-### `sell(SellOrderRequest)`
-1. `catalogClient.sellToSystem(userItemId, sellerId)` → выкупная цена.
-2. Создать `Order` `COMPLETED` (buyer = системный mock).
-3. `walletClient.deposit(...)` — зачислить продавцу.
+### `sell`
+1. Вызвать `catalogClient.sellToSystem` — получить цену выкупа.
+2. Загрузить информацию о предмете и сохранить снимок в заказе.
+3. Зачислить деньги продавцу через `walletClient.deposit` (ошибка логируется).
 
-### `buyMultiple(List<UUID> listingIds, UUID buyerId)`
-Для каждого лота: проверка доступности → заказ `COMPLETED` → `markAsSold`; затем один `withdraw` на суммарную цену.
+### `buyMultiple`
+Проверяет каждый лот, создаёт заказы, резервирует и продаёт лоты, затем одним `withdraw` списывает суммарную стоимость. Пустой список обрабатывается без вызова кошелька.
 
-> Ошибки списания/зачисления **логируются, но не откатывают сделку** (товар уже считается переданным). В закомментированном блоке `OrderService` была более полная схема с hold/reserve/refund.
+### `getHistory`
+Возвращает последние 50 заказов, где пользователь — покупатель (`role=BUY`) или продавец (`role=SELL`). Для старых заказов без снимка предмет подтягивается из каталога по `listingId` или `skinId`.
 
-## Сущность `Order` (таблица `orders`)
+## Сущность `Order` (`orders`)
 
-| Поле | Описание |
-|---|---|
-| `id` | UUID PK |
-| `sellerId` | продавец (not null) |
-| `buyerId` | покупатель |
-| `listingId` | лот (nullable — при продаже системе) |
-| `price` | цена (not null) |
-| `skinId` | скин |
-| `status` | `OrderStatus` (`CREATED`/`PAID`/`DELIVERED`/`COMPLETED`/`REFUNDED`/`PENDING_SELL`/`CANCELLED`) |
-| `holdExpiresAt` | срок холда (заполняется только в старой логике) |
-| `createdAt`, `updatedAt` | таймстемпы |
-
-Фактически используется только `COMPLETED`; `PENDING_SELL` — в планировщике (см. ниже).
+Поля: `id`, `sellerId`, `buyerId`, `listingId`, `price`, `skinId`, `status`, `itemName`, `itemImage`, `itemRarity`, `createdAt`, `updatedAt`. Фактически заказы создаются в статусе `COMPLETED`.
 
 ## Feign-клиенты
 
-### `CatalogClient` → `marketplace-catalog`
-- `GET /items/{id}` — получить лот.
-- `POST /items/{id}/sold` — пометить проданным.
-- `POST /items/{id}/reserve`, `POST /items/{id}/cancel` — (не используются).
-- `POST /items/sell-to-system` — продажа системе, возвращает цену.
+- `CatalogClient` → `marketplace-catalog`: `GET /items/{id}`, `POST /items/{id}/reserve`, `POST /items/{id}/sold`, `POST /items/sell-to-system`, `GET /items/user-item/{id}`, `GET /items/skin/{id}`.
+- `WalletClient` → `marketplace-wallet`: `POST /user/deposit`, `POST /user/withdraw`.
 
-### `WalletClient` → `marketplace-wallet`
-- `GET /user/{userId}`, `POST /user/{userId}/deposit|withdraw|hold|refund|release|complete`.
+`FeignConfig` пробрасывает `Authorization` и `Cookie` из входящего запроса.
 
-> ⚠️ **Нестыковка путей**: клиент зовёт `/user/{userId}/...`, а контроллер `marketplace-wallet` фактически принимает `/user/...` (userId из JWT, без сегмента `{userId}`). Вызовы order→wallet в текущем виде не совпадут по пути.
-
-`config/FeignConfig` добавляет `RequestInterceptor`, пробрасывающий заголовок `Authorization` из входящего запроса в исходящие Feign-запросы (JWT передаётся дальше).
-
-## Планировщик (`OrderScheduler`)
-
-`@Scheduled(fixedRate = 60000)` — каждые 60 секунд ищет заказы `PENDING_SELL` с истёкшим `holdExpiresAt` и завершает их (`deposit` продавцу → статус `COMPLETED`).
-
-> Сейчас заказы `PENDING_SELL` нигде не создаются и `holdExpiresAt` не заполняется — планировщик фактически работает вхолостую (задел на будущее).
-
-## Конфигурация (`application.yaml`)
+## Конфигурация
 
 | Параметр | Значение |
 |---|---|
@@ -95,16 +52,13 @@
 | `jwt.secret` | `${JWT_SECRET}` |
 | Eureka | `${EUREKA_HOST:localhost}:${EUREKA_PORT:8761}` |
 | Feign | `connectTimeout`/`readTimeout` 5000 мс |
-| `app.mock-seller-id` | `00000000-0000-0000-0000-000000000001` (системный аккаунт) |
-| `app.trade-protection-minutes` | `1` |
+| `app.mock-seller-id` | `00000000-0000-0000-0000-000000000001` |
 
 ## Безопасность
 
-Аналогично другим сервисам: stateless, JWT-фильтр, principal = `userId`. Открыты только `/v3/api-docs/**` и `/swagger-ui/**`.
+Stateless, JWT-фильтр, principal = `userId`. Публично открыты только Swagger-ресурсы.
 
 ## Запуск
-
-Локально:
 
 ```bash
 mvn spring-boot:run
@@ -115,12 +69,3 @@ mvn spring-boot:run
 ```bash
 docker compose up --build order
 ```
-
-## Известные расхождения и TODO
-
-- Нестыковка путей WalletClient ↔ WalletController (см. выше).
-- Несогласованная авторизация: в `buy()` сверка `buyerId` есть (но бросает `RuntimeException` → 500 вместо 403), в `sell()` сверки `sellerId` с токеном нет.
-- Ошибки платежа не откатывают сделку.
-- `OrderScheduler` и статус `PENDING_SELL` — «мёртвая» логика.
-- `System.out.println("DEBUG Request: ...")` в `OrderController.buy()`.
-- `buyMultiple` с пустым списком упадёт на `listingIds.get(0)`.

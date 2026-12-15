@@ -7,8 +7,6 @@ public record ListingResponse(
         UUID id,
         BigDecimal price,
         String status,
-        SkinResponse skin,
-        UUID sellerId,
-        UUID ownerId
+        SkinResponse skin
 ) {
 }

@@ -6,7 +6,6 @@ public record UserItemInfoResponse(
         UUID userItemId,
         String name,
         String imageUrl,
-        String rarity,
-        String weapon
+        String rarity
 ) {
 }

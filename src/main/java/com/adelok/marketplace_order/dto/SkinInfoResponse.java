@@ -6,7 +6,6 @@ public record SkinInfoResponse(
         UUID id,
         String name,
         String imageUrl,
-        String rarity,
-        String weapon
+        String rarity
 ) {
 }

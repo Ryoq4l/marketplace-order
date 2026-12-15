@@ -8,7 +8,8 @@ import com.adelok.marketplace_order.dto.SellOrderRequest;
 import com.adelok.marketplace_order.dto.SkinInfoResponse;
 import com.adelok.marketplace_order.dto.UserItemInfoResponse;
 import com.adelok.marketplace_order.dto.listing.ListingResponse;
-import com.adelok.marketplace_order.dto.wallet.*;
+import com.adelok.marketplace_order.dto.wallet.DepositRequest;
+import com.adelok.marketplace_order.dto.wallet.WithdrawRequest;
 import com.adelok.marketplace_order.entity.Order;
 import com.adelok.marketplace_order.entity.enumerated.OrderStatus;
 import com.adelok.marketplace_order.repository.OrderRepository;
@@ -21,20 +22,32 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class OrderService {
-    @Value("${app.trade-protection-minutes}")
-    long tradeProtectionMinutes;
     @Value("${app.mock-seller-id}")
     UUID sellerId;
     private final OrderRepository orderRepository;
     private final WalletClient walletClient;
     private final CatalogClient catalogClient;
+
+    private Order buildOrder(UUID buyerId, UUID listingId, ListingResponse listing) {
+        return Order.builder()
+                .sellerId(sellerId)
+                .buyerId(buyerId)
+                .listingId(listingId)
+                .price(listing.price())
+                .skinId(listing.skin().id())
+                .itemName(listing.skin().name())
+                .itemImage(listing.skin().image_url())
+                .itemRarity(listing.skin().rarity())
+                .status(OrderStatus.COMPLETED)
+                .build();
+    }
 
     @Transactional
     public void buy(CreateOrderRequest request) {
@@ -44,23 +57,7 @@ public class OrderService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Listing is not available");
         }
 
-        String itemName = listing.skin() != null ? listing.skin().name() : null;
-        String itemImage = listing.skin() != null ? listing.skin().image_url() : null;
-        String itemRarity = listing.skin() != null ? listing.skin().rarity() : null;
-        String itemWeapon = listing.skin() != null ? listing.skin().weapon() : null;
-
-        Order order = Order.builder()
-                .sellerId(sellerId)
-                .buyerId(request.buyerId())
-                .listingId(request.listingId())
-                .price(listing.price())
-                .skinId(listing.skin().id())
-                .itemName(itemName)
-                .itemImage(itemImage)
-                .itemRarity(itemRarity)
-                .itemWeapon(itemWeapon)
-                .status(OrderStatus.COMPLETED)
-                .build();
+        Order order = buildOrder(request.buyerId(), request.listingId(), listing);
         orderRepository.save(order);
         catalogClient.markAsReserved(request.listingId());
         catalogClient.markAsSold(request.listingId(), request.buyerId());
@@ -80,7 +77,6 @@ public class OrderService {
 
     @Transactional
     public void sell(SellOrderRequest request) {
-
         BigDecimal buyoutPrice = catalogClient.sellToSystem(request.userItemId(), request.sellerId());
 
         UserItemInfoResponse itemInfo = null;
@@ -97,7 +93,6 @@ public class OrderService {
                 .itemName(itemInfo != null ? itemInfo.name() : null)
                 .itemImage(itemInfo != null ? itemInfo.imageUrl() : null)
                 .itemRarity(itemInfo != null ? itemInfo.rarity() : null)
-                .itemWeapon(itemInfo != null ? itemInfo.weapon() : null)
                 .status(OrderStatus.COMPLETED)
                 .build();
         orderRepository.save(order);
@@ -127,18 +122,7 @@ public class OrderService {
                         "Listing " + listingId + " is not available");
             }
 
-            Order order = Order.builder()
-                    .sellerId(sellerId)
-                    .buyerId(buyerId)
-                    .listingId(listingId)
-                    .price(listing.price())
-                    .skinId(listing.skin().id())
-                    .itemName(listing.skin() != null ? listing.skin().name() : null)
-                    .itemImage(listing.skin() != null ? listing.skin().image_url() : null)
-                    .itemRarity(listing.skin() != null ? listing.skin().rarity() : null)
-                    .itemWeapon(listing.skin() != null ? listing.skin().weapon() : null)
-                    .status(OrderStatus.COMPLETED)
-                    .build();
+            Order order = buildOrder(buyerId, listingId, listing);
             orderRepository.save(order);
 
             catalogClient.markAsReserved(listingId);
@@ -146,6 +130,8 @@ public class OrderService {
 
             totalPrice = totalPrice.add(listing.price());
         }
+
+        if (listingIds.isEmpty()) return;
 
         try {
             WithdrawRequest withdrawRequest = new WithdrawRequest(
@@ -168,7 +154,6 @@ public class OrderService {
             String itemName = order.getItemName();
             String itemImage = order.getItemImage();
             String itemRarity = order.getItemRarity();
-            String itemWeapon = order.getItemWeapon();
 
             if (itemName == null && order.getListingId() != null) {
                 try {
@@ -177,7 +162,6 @@ public class OrderService {
                         itemName = listing.skin().name();
                         itemImage = listing.skin().image_url();
                         itemRarity = listing.skin().rarity();
-                        itemWeapon = listing.skin().weapon();
                     }
                 } catch (Exception e) {
                     log.warn("Failed to load listing {} for order history", order.getListingId());
@@ -191,7 +175,6 @@ public class OrderService {
                         itemName = skin.name();
                         itemImage = skin.imageUrl();
                         itemRarity = skin.rarity();
-                        itemWeapon = skin.weapon();
                     }
                 } catch (Exception e) {
                     log.warn("Failed to load skin {} for order history", order.getSkinId());
@@ -200,17 +183,12 @@ public class OrderService {
 
             return new OrderHistoryResponse(
                     order.getId(),
-                    order.getListingId(),
-                    order.getSkinId(),
                     order.getPrice(),
                     order.getStatus(),
                     role,
-                    order.getBuyerId(),
-                    order.getSellerId(),
                     itemName,
                     itemImage,
                     itemRarity,
-                    itemWeapon,
                     order.getCreatedAt()
             );
         }).toList();

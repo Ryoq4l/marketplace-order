@@ -24,9 +24,6 @@ public interface CatalogClient {
     @PostMapping("/items/{id}/reserve")
     void markAsReserved(@PathVariable("id") UUID id);
 
-    @PostMapping("/items/{id}/cancel")
-    void cancelReservation(@PathVariable("id") UUID id);
-
     @PostMapping("/items/sell-to-system")
     BigDecimal sellToSystem(@RequestParam("userItemId") UUID userItemId,
                             @RequestParam("sellerId") UUID sellerId);
